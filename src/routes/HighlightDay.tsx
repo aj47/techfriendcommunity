@@ -11,11 +11,18 @@ export default function HighlightDay() {
   usePageMeta(pageTitle(`Highlights for ${prettyDate(date, true)}`));
 
   return (
-    <div className="space-y-4">
-      <Link to="/highlights" className="text-sm text-emerald-400 hover:underline">
-        ← All highlights
-      </Link>
-      <h1 className="text-lg font-semibold">{prettyDate(date, true)}</h1>
+    <div className="mx-auto max-w-3xl space-y-6">
+      <header>
+        <Link to="/highlights" className="text-sm text-emerald-400 hover:underline">
+          ← All highlights
+        </Link>
+        <h1 className="mt-3 text-2xl font-semibold tracking-tight">{prettyDate(date, true)}</h1>
+        {day ? (
+          <p className="mt-1 text-sm tabular-nums text-zinc-500">
+            {day.entries[0].messageCount.toLocaleString()} messages · {day.entries[0].activeUsers} people
+          </p>
+        ) : null}
+      </header>
       {day === undefined ? (
         <p className="text-zinc-500">Loading…</p>
       ) : day === null ? (
@@ -25,25 +32,22 @@ export default function HighlightDay() {
           {day.entries.map((e) => (
             <section
               key={e.channelSlug ?? e.channelName}
-              className="rounded-xl border border-zinc-800 bg-zinc-900/40 px-4 py-4 sm:px-5"
+              className="rounded-xl border border-zinc-800 bg-zinc-900/40 px-4 py-5 sm:px-6"
             >
               {day.entries.length > 1 ? <h2 className="mb-3 font-semibold">#{e.channelName}</h2> : null}
               <SummaryText text={e.summaryText} />
-              <p className="mt-4 text-xs text-zinc-500">
-                {e.messageCount.toLocaleString()} messages · {e.activeUsers} people
-              </p>
             </section>
           ))}
-          <nav className="flex justify-between gap-3 text-sm text-emerald-400">
+          <nav aria-label="Other days" className="grid grid-cols-2 gap-3 text-sm text-zinc-200">
             {day.older ? (
-              <Link to={`/highlights/${day.older}`} className="hover:underline">
+              <Link to={`/highlights/${day.older}`} className="rounded-lg border border-zinc-800 px-4 py-3 hover:bg-zinc-900">
                 ← {prettyDate(day.older)}
               </Link>
             ) : (
               <span />
             )}
             {day.newer ? (
-              <Link to={`/highlights/${day.newer}`} className="hover:underline">
+              <Link to={`/highlights/${day.newer}`} className="rounded-lg border border-zinc-800 px-4 py-3 text-right hover:bg-zinc-900">
                 {prettyDate(day.newer)} →
               </Link>
             ) : null}
