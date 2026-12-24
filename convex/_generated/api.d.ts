@@ -23,6 +23,7 @@ import type * as lib_replyToken from "../lib/replyToken.js";
 import type * as lib_requireUser from "../lib/requireUser.js";
 import type * as lib_sanitizeEmailReply from "../lib/sanitizeEmailReply.js";
 import type * as lib_slug from "../lib/slug.js";
+import type * as lib_summaryQuality from "../lib/summaryQuality.js";
 import type * as lib_urls from "../lib/urls.js";
 import type * as linkVotes from "../linkVotes.js";
 import type * as links from "../links.js";
@@ -62,6 +63,7 @@ declare const fullApi: ApiFromModules<{
   "lib/requireUser": typeof lib_requireUser;
   "lib/sanitizeEmailReply": typeof lib_sanitizeEmailReply;
   "lib/slug": typeof lib_slug;
+  "lib/summaryQuality": typeof lib_summaryQuality;
   "lib/urls": typeof lib_urls;
   linkVotes: typeof linkVotes;
   links: typeof links;
