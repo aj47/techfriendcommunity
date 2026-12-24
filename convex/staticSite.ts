@@ -150,6 +150,23 @@ async function metaFor(ctx: ActionCtx, url: URL): Promise<PageMeta> {
       "Links the community has shared, crawled and summarized automatically.",
       "The links the techfren community shared most recently.",
     );
+  if (path === "/highlights")
+    return page(
+      "Highlights",
+      "Every daily digest of the techfren community: what people built, found and argued about.",
+      "The techfren community's latest daily recap.",
+    );
+  if (path.startsWith("/highlights/")) {
+    const date = path.slice("/highlights/".length);
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00Z`) : null;
+    if (!day || Number.isNaN(day.getTime())) return page("Highlights", DEFAULT_DESCRIPTION);
+    const label = day.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+    return page(
+      `Highlights for ${label}`,
+      `What the techfren community read, built and argued about on ${label}.`,
+      "The techfren community's latest daily recap.",
+    );
+  }
   if (path === "/search") {
     const q = url.searchParams.get("q")?.trim();
     return page(

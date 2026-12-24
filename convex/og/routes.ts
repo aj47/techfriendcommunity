@@ -10,6 +10,8 @@ export type CardRoute = { kind: CardKind; slug?: string; query?: string };
 export function cardRouteFor(url: URL): CardRoute {
   const path = url.pathname.replace(/\/+$/, "") || "/";
   if (path === "/") return { kind: "home" };
+  // The home card already draws the latest recap, which is what this archive is.
+  if (path === "/highlights" || path.startsWith("/highlights/")) return { kind: "home" };
   if (path === "/channels") return { kind: "live" };
   if (path === "/leaderboard") return { kind: "leaderboard" };
   if (path === "/resources") return { kind: "resources" };

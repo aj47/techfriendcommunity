@@ -3,17 +3,18 @@ import { useConvexAuth, useMutation } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
 
-// Add a page to Resources by hand.
+// Add a link to Resources by hand, with a word about why.
 //
-// The backend mutation has always existed; until now the only thing that could
-// call it was an agent tool, so the one person who could add a link by hand was
-// the one who wasn't there. The list this feeds is a reactive query, so a new
-// row shows up on its own the moment the fetch is queued — there is nothing to
-// poll and no success state to invent beyond clearing the box.
+// Nothing fetches the page any more, so the note is not optional garnish: it is
+// the only description the link will ever have, which is also why it reads
+// better than a <meta description> ever did. The list this feeds is a reactive
+// query, so the row appears on its own the moment it is written — there is
+// nothing to poll and no success state to invent beyond clearing the box.
 export default function SummarizeLink({ onAdded }: { onAdded?: () => void }) {
   const { isAuthenticated } = useConvexAuth();
   const requestSummary = useMutation(api.links.requestSummary);
   const [url, setUrl] = useState("");
+  const [why, setWhy] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -27,16 +28,22 @@ export default function SummarizeLink({ onAdded }: { onAdded?: () => void }) {
     setError(null);
     setNote(null);
     try {
-      const { status } = await requestSummary({ url: raw });
+      const { status } = await requestSummary({ url: raw, note: why.trim() || undefined });
       setUrl("");
-      // "done" means someone had already shared it and it is in the list below.
-      setNote(status === "done" ? "Already in Resources." : "Added — it'll appear below.");
+      setWhy("");
+      setNote(
+        status === "exists"
+          ? "Already in Resources."
+          : status === "noted"
+            ? "Already shared — added your note to it."
+            : "Added — it'll appear below.",
+      );
       onAdded?.();
     } catch (e) {
       setError(
         e instanceof ConvexError
           ? String((e.data as { message?: string })?.message ?? e.data)
-          : "Couldn't request that summary. Try again in a minute.",
+          : "Couldn't add that link. Try again in a minute.",
       );
     } finally {
       setBusy(false);
@@ -60,6 +67,21 @@ export default function SummarizeLink({ onAdded }: { onAdded?: () => void }) {
           inputMode="url"
           placeholder="Paste a link to add…"
           aria-label="Paste a link to add to Resources"
+          className="w-full rounded-md border border-zinc-800 bg-zinc-900 px-3 py-2 text-base outline-none focus:border-zinc-600 sm:py-1.5 sm:text-sm"
+        />
+        <input
+          value={why}
+          onChange={(e) => {
+            setWhy(e.target.value);
+            setError(null);
+            setNote(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void submit();
+          }}
+          maxLength={1000}
+          placeholder="Why it's worth reading (optional)…"
+          aria-label="Why this link is worth reading"
           className="w-full rounded-md border border-zinc-800 bg-zinc-900 px-3 py-2 text-base outline-none focus:border-zinc-600 sm:py-1.5 sm:text-sm"
         />
         <button

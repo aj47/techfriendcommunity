@@ -27,3 +27,16 @@ export function shortAgo(ts: number): string {
   if (d < 7) return `${Math.floor(d)}d`;
   return `${Math.floor(d / 7)}w`;
 }
+
+// "2026-12-23" is a calendar day, not an instant: built from its parts so a
+// reader west of UTC doesn't see the day before.
+export function prettyDate(date: string, withYear = false): string {
+  const [y, m, d] = date.split("-").map(Number);
+  if (!y || !m || !d) return date;
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    ...(withYear ? { year: "numeric" } : {}),
+  });
+}

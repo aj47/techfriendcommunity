@@ -4,6 +4,7 @@ import { useConvexAuth, useMutation } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import { useSignInHref } from "../lib/signInRedirect";
 
 // The vote gutter: an arrow over a count, the shape every link aggregator has
 // used since reddit. Clicking an arrow that is already lit takes the vote back,
@@ -33,6 +34,7 @@ export default function UpvoteButton({
   upvoted: boolean;
 }) {
   const { isAuthenticated } = useConvexAuth();
+  const signInTo = useSignInHref();
   const toggleUpvote = useMutation(api.links.toggleUpvote);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +51,7 @@ export default function UpvoteButton({
     return (
       <div className="flex w-9 shrink-0 flex-col items-center gap-0.5">
         <Link
-          to="/signin"
+          to={signInTo}
           title="Sign in to upvote"
           aria-label="Sign in to upvote"
           className="rounded p-1 text-zinc-600 hover:bg-zinc-800 hover:text-emerald-400"

@@ -29,8 +29,8 @@ export default function RecapPanel({ showHeader = true }: { showHeader?: boolean
         {loading ? <p className="px-1 text-sm text-zinc-600">Loading…</p> : null}
         {empty ? (
           <p className="px-1 text-sm text-zinc-600">
-            Nothing to recap yet — the bot writes a summary once a day has some traffic, and shared links show up here
-            once they've been read.
+            Nothing to recap yet — the bot writes a summary once a day has some traffic, and a shared link shows up here
+            as soon as someone posts it.
           </p>
         ) : null}
         <DailySummary />

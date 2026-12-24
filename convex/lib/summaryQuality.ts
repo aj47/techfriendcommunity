@@ -7,5 +7,6 @@ export function isPublishableSummary(text: string): boolean {
   const transcriptLines = summary.match(/(?:^|\n)\s*[•*-]\s*\[\d{2}:\d{2}:\d{2}\]/g);
   if ((transcriptLines?.length ?? 0) >= 3) return false;
   // A finished bot digest always has at least one of its requested sections.
-  return /(?:^|\n)\s*(?:#{1,3}\s*|\*\*)\s*(?:🔥|💡)?\s*(?:Highlights|Links Worth Checking)\b/i.test(summary);
+  // "Overview" is the heading the bot used until late November 2025.
+  return /(?:^|\n)\s*(?:#{1,3}\s*|\*\*)\s*(?:🔥|💡)?\s*(?:📋\s*)?(?:Overview|Highlights|Links Worth Checking)\b/i.test(summary);
 }

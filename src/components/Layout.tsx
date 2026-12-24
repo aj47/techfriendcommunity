@@ -4,10 +4,12 @@ import { useConvexAuth, useQuery } from "convex/react";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { api } from "../../convex/_generated/api";
 import { isChatShellRoute } from "../lib/appShell";
+import { useSignInHref } from "../lib/signInRedirect";
 import { DISCORD_INVITE_URL } from "../lib/discord";
 
 const nav = [
   { to: "/channels", label: "Live chat" },
+  { to: "/highlights", label: "Highlights" },
   { to: "/leaderboard", label: "Leaderboard" },
   { to: "/resources", label: "Resources" },
   { to: "/search", label: "Search" },
@@ -32,6 +34,7 @@ function NavItems() {
 }
 
 export default function Layout({ children }: { children: ReactNode }) {
+  const signInTo = useSignInHref();
   const { isAuthenticated, isLoading } = useConvexAuth();
   const me = useQuery(api.users.me);
   const { signOut } = useAuthActions();
@@ -79,7 +82,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 </>
               ) : (
                 <Link
-                  to="/signin"
+                  to={signInTo}
                   className="shrink-0 rounded-md bg-emerald-500 px-3 py-1.5 font-medium text-zinc-950 hover:bg-emerald-400"
                 >
                   Sign in

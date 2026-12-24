@@ -1,3 +1,4 @@
+import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { query, type MutationCtx } from "./_generated/server";
 import { isPublishableSummary } from "./lib/summaryQuality";
@@ -130,5 +131,68 @@ export const forChannel = query({
       activeUsers: r.activeUsers,
       createdAt: r.createdAt,
     }));
+  },
+});
+
+// The bold lead of each bullet in the summary's first section — "what happened"
+// in a few words. The archive lists these instead of shipping every full text.
+function topicsOf(summaryText: string, max: number): string[] {
+  const topics: string[] = [];
+  for (const line of summaryText.split("\n")) {
+    const bullet = line.match(/^\s*[-*•]\s+\*\*(.+?)\*\*/);
+    if (bullet) topics.push(bullet[1].replace(/[`*[\]]/g, "").replace(/:\s*$/, "").trim());
+    else if (topics.length && line.trim()) break; // the next section's heading
+    if (topics.length >= max) break;
+  }
+  return topics;
+}
+
+// Every summary there is, newest day first, for the /highlights archive.
+export const history = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { paginationOpts }) => {
+    const result = await ctx.db
+      .query("channel_summaries")
+      .withIndex("by_date")
+      .order("desc")
+      .paginate({ ...paginationOpts, numItems: Math.min(paginationOpts.numItems, 50) });
+    return {
+      ...result,
+      page: result.page.filter((r) => isPublishableSummary(r.summaryText)).map((r) => ({
+        id: r._id,
+        date: r.date,
+        channelName: r.channelName,
+        messageCount: r.messageCount,
+        activeUsers: r.activeUsers,
+        topics: topicsOf(r.summaryText, 5),
+      })),
+    };
+  },
+});
+
+// One day in full, with the neighbouring days that have a summary.
+export const forDate = query({
+  args: { date: v.string() },
+  handler: async (ctx, { date }) => {
+    if (!DATE_RE.test(date)) return null;
+    const stored = await ctx.db
+      .query("channel_summaries")
+      .withIndex("by_date", (q) => q.eq("date", date))
+      .take(20);
+    const rows = stored.filter((r) => isPublishableSummary(r.summaryText));
+    if (!rows.length) return null;
+    rows.sort((a, b) => b.messageCount - a.messageCount);
+    const entries = [];
+    for (const row of rows) entries.push(await withSlug(ctx, row));
+    const older = await ctx.db
+      .query("channel_summaries")
+      .withIndex("by_date", (q) => q.lt("date", date))
+      .order("desc")
+      .first();
+    const newer = await ctx.db
+      .query("channel_summaries")
+      .withIndex("by_date", (q) => q.gt("date", date))
+      .first();
+    return { date, entries, older: older?.date ?? null, newer: newer?.date ?? null };
   },
 });

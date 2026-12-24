@@ -105,6 +105,10 @@ export default defineSchema({
     .index("by_createdAt", ["createdAt"])
     .index("by_author", ["authorUserId", "createdAt"])
     .index("by_discordMessageId", ["discordMessageId"])
+    // Every reply to one message, which is how a shared link finds the
+    // comments it drew: the Resources page reads a link's discussion as the
+    // replies to the message that shared it, plus that message's thread.
+    .index("by_replyTo", ["replyToMessageId", "createdAt"])
     .searchIndex("search_content", {
       searchField: "content",
       filterFields: ["channelId"],
@@ -180,6 +184,19 @@ export default defineSchema({
     // backfill would re-fetch every page that simply hasn't got one.
     imageAttemptedAt: v.optional(v.number()),
     tags: v.array(v.string()),
+    // What the person who shared it said about it: their Discord message with
+    // the URL itself taken out. This is the blurb the Resources page leads
+    // with — a member's own "this is the best write-up on X I've read" beats a
+    // page's marketing <meta description>, and it costs no fetch. Optional
+    // because a link can be shared with no words at all (and because rows
+    // written before this existed keep rendering without one).
+    note: v.optional(v.string()),
+    // Who shared it and where, denormalized at insert. A join per row would
+    // make the list re-run on every message (channels.lastMessageAt is patched
+    // on each one), so these are copies on purpose.
+    sharedByName: v.optional(v.string()),
+    channelName: v.optional(v.string()),
+    channelSlug: v.optional(v.string()),
     // title + summary + siteName + tags + url, lowercased, maintained on write.
     // The search index needs one field, and searching only `summary` missed
     // every link whose topic appears in its title, tags, or domain.
@@ -187,6 +204,10 @@ export default defineSchema({
     sharedByUserId: v.optional(v.id("users")),
     messageId: v.optional(v.id("messages")),
     channelId: v.optional(v.id("channels")),
+    // Legacy. Nothing fetches a shared page any more — a link's description is
+    // what the community wrote about it (see `note`), not what the page says
+    // about itself — so every new row is inserted "done". The column stays
+    // because existing rows carry it and Convex validates them on deploy.
     crawlStatus: v.union(
       v.literal("pending"),
       v.literal("done"),
@@ -210,6 +231,7 @@ export default defineSchema({
     .index("by_createdAt", ["createdAt"])
     .index("by_upvotes", ["upvotes"])
     .index("by_hotRank", ["hotRank"])
+    .index("by_messageId", ["messageId"])
     .searchIndex("search_text", {
       searchField: "searchText",
       filterFields: ["crawlStatus"],
