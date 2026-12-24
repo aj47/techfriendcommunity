@@ -1,5 +1,6 @@
+import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
-import { query, type MutationCtx } from "./_generated/server";
+import { internalMutation, query, type MutationCtx } from "./_generated/server";
 
 // Daily summaries are written by the Discord bot's summarizer, not here. The
 // bot posts each one into a Discord thread — threads are outside what the
@@ -19,6 +20,8 @@ export type SummaryRow = {
 // Long enough for the bot's longest summaries, short enough that a runaway
 // push can't put an unbounded document in the table.
 const MAX_SUMMARY_LEN = 20000;
+// What the bot stores when the model call failed. It is not a summary.
+const FAILED_RE = /^Sorry, I encountered an error while generating the summary/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 // Upsert by (channel, date). Unlike the leaderboard this is not a wholesale
@@ -30,7 +33,7 @@ export async function syncSummaries(ctx: MutationCtx, rows: SummaryRow[]) {
   for (const row of rows ?? []) {
     const date = String(row?.date ?? "");
     const summaryText = String(row?.summaryText ?? "").trim().slice(0, MAX_SUMMARY_LEN);
-    if (!DATE_RE.test(date) || !summaryText) {
+    if (!DATE_RE.test(date) || !summaryText || FAILED_RE.test(summaryText)) {
       skipped++;
       continue;
     }
@@ -127,5 +130,81 @@ export const forChannel = query({
       activeUsers: r.activeUsers,
       createdAt: r.createdAt,
     }));
+  },
+});
+
+// The bold lead of each bullet in the summary's first section — "what happened"
+// in a few words. The archive lists these instead of shipping every full text.
+function topicsOf(summaryText: string, max: number): string[] {
+  const topics: string[] = [];
+  for (const line of summaryText.split("\n")) {
+    const bullet = line.match(/^\s*[-*•]\s+\*\*(.+?)\*\*/);
+    if (bullet) topics.push(bullet[1].replace(/[`*[\]]/g, "").replace(/:\s*$/, "").trim());
+    else if (topics.length && line.trim()) break; // the next section's heading
+    if (topics.length >= max) break;
+  }
+  return topics;
+}
+
+// Every summary there is, newest day first, for the /highlights archive.
+export const history = query({
+  args: { paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { paginationOpts }) => {
+    const result = await ctx.db
+      .query("channel_summaries")
+      .withIndex("by_date")
+      .order("desc")
+      .paginate({ ...paginationOpts, numItems: Math.min(paginationOpts.numItems, 50) });
+    return {
+      ...result,
+      page: result.page.map((r) => ({
+        id: r._id,
+        date: r.date,
+        channelName: r.channelName,
+        messageCount: r.messageCount,
+        activeUsers: r.activeUsers,
+        topics: topicsOf(r.summaryText, 5),
+      })),
+    };
+  },
+});
+
+// One day in full, with the neighbouring days that have a summary.
+export const forDate = query({
+  args: { date: v.string() },
+  handler: async (ctx, { date }) => {
+    if (!DATE_RE.test(date)) return null;
+    const rows = await ctx.db
+      .query("channel_summaries")
+      .withIndex("by_date", (q) => q.eq("date", date))
+      .take(20);
+    if (!rows.length) return null;
+    rows.sort((a, b) => b.messageCount - a.messageCount);
+    const entries = [];
+    for (const row of rows) entries.push(await withSlug(ctx, row));
+    const older = await ctx.db
+      .query("channel_summaries")
+      .withIndex("by_date", (q) => q.lt("date", date))
+      .order("desc")
+      .first();
+    const newer = await ctx.db
+      .query("channel_summaries")
+      .withIndex("by_date", (q) => q.gt("date", date))
+      .first();
+    return { date, entries, older: older?.date ?? null, newer: newer?.date ?? null };
+  },
+});
+
+// Removes stored failures. Safe to run again.
+export const pruneFailed = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const removed = [];
+    for (const row of await ctx.db.query("channel_summaries").collect()) {
+      if (!FAILED_RE.test(row.summaryText)) continue;
+      await ctx.db.delete(row._id);
+      removed.push(row.date);
+    }
+    return removed;
   },
 });

@@ -8,6 +8,7 @@ import { shortAgo } from "../lib/format";
 // header's second nav row is dropped to give the conversation its height back.
 const secondary = [
   { to: "/leaderboard", label: "Leaderboard" },
+  { to: "/highlights", label: "Highlights" },
   { to: "/resources", label: "Resources" },
   { to: "/search", label: "Search" },
 ];

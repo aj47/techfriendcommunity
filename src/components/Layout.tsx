@@ -8,6 +8,7 @@ import { useSignInHref } from "../lib/signInRedirect";
 
 const nav = [
   { to: "/channels", label: "Live chat" },
+  { to: "/highlights", label: "Highlights" },
   { to: "/leaderboard", label: "Leaderboard" },
   { to: "/resources", label: "Resources" },
   { to: "/search", label: "Search" },
