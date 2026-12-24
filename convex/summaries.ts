@@ -1,6 +1,7 @@
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
-import { internalMutation, query, type MutationCtx } from "./_generated/server";
+import { query, type MutationCtx } from "./_generated/server";
+import { isPublishableSummary } from "./lib/summaryQuality";
 
 // Daily summaries are written by the Discord bot's summarizer, not here. The
 // bot posts each one into a Discord thread — threads are outside what the
@@ -20,8 +21,6 @@ export type SummaryRow = {
 // Long enough for the bot's longest summaries, short enough that a runaway
 // push can't put an unbounded document in the table.
 const MAX_SUMMARY_LEN = 20000;
-// What the bot stores when the model call failed. It is not a summary.
-const FAILED_RE = /^Sorry, I encountered an error while generating the summary/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 // Upsert by (channel, date). Unlike the leaderboard this is not a wholesale
@@ -33,7 +32,7 @@ export async function syncSummaries(ctx: MutationCtx, rows: SummaryRow[]) {
   for (const row of rows ?? []) {
     const date = String(row?.date ?? "");
     const summaryText = String(row?.summaryText ?? "").trim().slice(0, MAX_SUMMARY_LEN);
-    if (!DATE_RE.test(date) || !summaryText || FAILED_RE.test(summaryText)) {
+    if (!DATE_RE.test(date) || !isPublishableSummary(summaryText)) {
       skipped++;
       continue;
     }
@@ -97,15 +96,17 @@ export const latest = query({
   handler: async (ctx, { limit }) => {
     const n = Math.min(Math.max(limit ?? 6, 1), 20);
     // Dates are zero-padded YYYY-MM-DD, so string order is date order.
-    const newest = await ctx.db.query("channel_summaries").withIndex("by_date").order("desc").first();
+    const candidates = await ctx.db.query("channel_summaries").withIndex("by_date").order("desc").take(50);
+    const newest = candidates.find((row) => isPublishableSummary(row.summaryText));
     if (!newest) return null;
     const sameDay = await ctx.db
       .query("channel_summaries")
       .withIndex("by_date", (q) => q.eq("date", newest.date))
       .collect();
-    sameDay.sort((a, b) => b.messageCount - a.messageCount);
+    const publishable = sameDay.filter((row) => isPublishableSummary(row.summaryText));
+    publishable.sort((a, b) => b.messageCount - a.messageCount);
     const entries = [];
-    for (const row of sameDay.slice(0, n)) entries.push(await withSlug(ctx, row));
+    for (const row of publishable.slice(0, n)) entries.push(await withSlug(ctx, row));
     return { date: newest.date, entries };
   },
 });
@@ -121,7 +122,7 @@ export const forChannel = query({
       .withIndex("by_channel_date", (q) => q.eq("channelId", channel._id))
       .order("desc")
       .take(Math.min(Math.max(limit ?? 7, 1), 30));
-    return rows.map((r) => ({
+    return rows.filter((r) => isPublishableSummary(r.summaryText)).map((r) => ({
       channelSlug: channel.slug,
       channelName: channel.name,
       date: r.date,
@@ -157,7 +158,7 @@ export const history = query({
       .paginate({ ...paginationOpts, numItems: Math.min(paginationOpts.numItems, 50) });
     return {
       ...result,
-      page: result.page.map((r) => ({
+      page: result.page.filter((r) => isPublishableSummary(r.summaryText)).map((r) => ({
         id: r._id,
         date: r.date,
         channelName: r.channelName,
@@ -174,10 +175,11 @@ export const forDate = query({
   args: { date: v.string() },
   handler: async (ctx, { date }) => {
     if (!DATE_RE.test(date)) return null;
-    const rows = await ctx.db
+    const stored = await ctx.db
       .query("channel_summaries")
       .withIndex("by_date", (q) => q.eq("date", date))
       .take(20);
+    const rows = stored.filter((r) => isPublishableSummary(r.summaryText));
     if (!rows.length) return null;
     rows.sort((a, b) => b.messageCount - a.messageCount);
     const entries = [];
@@ -192,19 +194,5 @@ export const forDate = query({
       .withIndex("by_date", (q) => q.gt("date", date))
       .first();
     return { date, entries, older: older?.date ?? null, newer: newer?.date ?? null };
-  },
-});
-
-// Removes stored failures. Safe to run again.
-export const pruneFailed = internalMutation({
-  args: {},
-  handler: async (ctx) => {
-    const removed = [];
-    for (const row of await ctx.db.query("channel_summaries").collect()) {
-      if (!FAILED_RE.test(row.summaryText)) continue;
-      await ctx.db.delete(row._id);
-      removed.push(row.date);
-    }
-    return removed;
   },
 });

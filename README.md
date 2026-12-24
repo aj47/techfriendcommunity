@@ -34,6 +34,20 @@ npx convex dev        # dev deployment + codegen (or CONVEX_AGENT_MODE=anonymous
 npm run dev           # Vite on 0.0.0.0:5173
 ```
 
+### Page performance
+
+On the public www site, a small deferred `web-vitals` chunk reports LCP, INP,
+and CLS to `/api/vitals`. Samples contain only a coarse page name, viewport
+group (mobile/tablet/desktop), signed-in or visitor group, metric, and value.
+They contain no account ID, full URL, query, or user-agent, and expire after
+30 days. Local development does not report samples.
+
+After traffic has arrived, inspect the latest seven days of p75 values with
+`npx convex run vitals:summary --prod` from a configured checkout. The query
+reports up to the latest 1,000 samples and marks a capped result. Use this
+alongside a repeatable mobile Lighthouse run to diagnose a slow page, rather
+than treating server response time as the entire load experience.
+
 ### Brand assets
 
 The favicon, app icons and the `og.png` link-preview card in `public/` are
@@ -48,14 +62,15 @@ sudo apt-get install -y librsvg2-bin imagemagick pngquant optipng fonts-inter
 
 ### Link-preview cards
 
-`/og/<card>.png` draws a route's link-preview card from live content — the
-day's recap on `/`, the newest messages on `/channels`, the standings on
-`/leaderboard`, the query on `/search` — with resvg compiled to WebAssembly,
-inside the Convex deployment (`convex/og/`). `convex/staticSite.ts` points each
-route's `og:image` at its own card and stamps a `?v=` taken from the newest
-thing that card shows: unfurlers cache by URL, so without the stamp Discord and
-Twitter would keep serving the first card they ever fetched. A render that
-throws redirects to the static `public/og.png`.
+The home page unfurls as the static `public/og.png`: the landing page's cover
+art over the wordmark. Every other route gets its own card from
+`/og/<card>.png`, drawn from live content — the newest messages on
+`/channels`, the standings on `/leaderboard`, the query on `/search` — with
+resvg compiled to WebAssembly, inside the Convex deployment (`convex/og/`).
+`convex/staticSite.ts` points each route's `og:image` at its card and stamps a
+`?v=` taken from the newest thing that card shows: unfurlers cache by URL, so
+without the stamp Discord and Twitter would keep serving the first card they
+ever fetched. A render that throws redirects to the static `public/og.png`.
 
 ```bash
 npx tsx scripts/preview-og.ts og-preview   # render every card from sample data
