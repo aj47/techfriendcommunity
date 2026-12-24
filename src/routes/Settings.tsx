@@ -5,9 +5,11 @@ import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
 import DigestSection from "../components/DigestSection";
 import { pageTitle, usePageMeta } from "../lib/head";
+import { useSignInHref } from "../lib/signInRedirect";
 
 export default function Settings() {
   const { isAuthenticated } = useConvexAuth();
+  const signInTo = useSignInHref();
   const me = useQuery(api.users.me);
   const updateProfile = useMutation(api.users.updateProfile);
   const createLinkCode = useMutation(api.users.createLinkCode);
@@ -17,7 +19,7 @@ export default function Settings() {
   const [code, setCode] = useState<string | null>(null);
   usePageMeta(pageTitle("Settings"));
 
-  if (!isAuthenticated) return <p className="text-zinc-400"><Link to="/signin" className="text-emerald-400">Sign in</Link> to manage your profile.</p>;
+  if (!isAuthenticated) return <p className="text-zinc-400"><Link to={signInTo} className="text-emerald-400">Sign in</Link> to manage your profile.</p>;
   if (!me) return <p className="text-zinc-500">Loading…</p>;
 
   const save = async (e: React.FormEvent) => {

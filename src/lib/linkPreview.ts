@@ -9,3 +9,17 @@ export function hostOf(url: string): string {
     return url;
   }
 }
+
+// A headline for a link with no title. Nothing fetches the page, so most links
+// have none: showing the raw URL puts "https://" and a query string in the
+// strongest text on the row, where the readable part — host and path — is what
+// actually says what the link is.
+export function prettyUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    const path = decodeURI(u.pathname).replace(/\/+$/, "");
+    return `${u.hostname.replace(/^www\./, "")}${path}`;
+  } catch {
+    return url;
+  }
+}

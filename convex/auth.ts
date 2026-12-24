@@ -25,6 +25,16 @@ function avatarUrl(profile: DiscordProfile): string {
 // sign-in write, and is readable in `afterUserCreatedOrUpdated` below, which
 // runs in the same mutation.
 const discord = Discord({
+  // Discord now returns RFC 9207's `iss` parameter on the OAuth callback, and
+  // oauth4webapi rejects the response unless it matches the issuer it has on
+  // file. @auth/core's Discord provider ships no `issuer` (it predates this),
+  // and Convex Auth fills that gap with the placeholder
+  // "theremustbeastringhere.dev" for any non-OIDC provider — so every callback
+  // died with `unexpected "iss" (issuer) response parameter value` and the
+  // sign-in never completed. This is the value Discord publishes at
+  // https://discord.com/.well-known/oauth-authorization-server. GitHub sends
+  // no `iss`, which is why that button kept working.
+  issuer: "https://discord.com",
   profile: (profile: DiscordProfile) => ({
     id: profile.id,
     name: profile.global_name ?? profile.username,

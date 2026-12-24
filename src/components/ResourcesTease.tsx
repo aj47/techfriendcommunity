@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { timeAgo } from "../lib/format";
-import { hostOf } from "../lib/linkPreview";
+import { hostOf, prettyUrl } from "../lib/linkPreview";
 
 // A glance at what the community has been reading, for the chat shell's narrow
 // recap pane. The full archive with search lives at /resources; this is the
@@ -41,14 +41,19 @@ export default function ResourcesTease() {
               rel="noreferrer"
               className="block break-words text-[15px] font-medium hover:underline"
             >
-              {r.title ?? r.url}
+              {r.title ?? prettyUrl(r.url)}
             </a>
             <p className="mt-0.5 break-words text-xs text-zinc-500">
               {r.siteName ?? hostOf(r.url)} · {timeAgo(r.createdAt)}
+              {r.sharedByName ? ` · ${r.sharedByName}` : ""}
             </p>
-            {/* Summaries only once open: folded, this list is a headline scan. */}
-            {expanded && r.summary ? (
-              <p className="mt-1 line-clamp-2 break-words text-sm text-zinc-400">{r.summary}</p>
+            {/* What the sharer said, only once open: folded, this list is a
+                headline scan. Falls back to the page description on rows old
+                enough to have been crawled. */}
+            {expanded && (r.note ?? r.summary) ? (
+              <p className="mt-1 line-clamp-2 whitespace-pre-wrap break-words text-sm text-zinc-400">
+                {r.note ?? r.summary}
+              </p>
             ) : null}
           </li>
         ))}

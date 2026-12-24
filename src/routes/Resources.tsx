@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { timeAgo } from "../lib/format";
 import { pageTitle, usePageMeta } from "../lib/head";
-import { hostOf } from "../lib/linkPreview";
+import { hostOf, prettyUrl } from "../lib/linkPreview";
 import SummarizeLink from "../components/SummarizeLink";
 import UpvoteButton from "../components/UpvoteButton";
+import LinkDiscussion from "../components/LinkDiscussion";
+import { linkify } from "../lib/linkify";
 
 function useDebounced<T>(value: T, ms: number): T {
   const [debounced, setDebounced] = useState(value);
@@ -31,7 +34,10 @@ type SortKey = (typeof SORTS)[number]["key"];
 export default function Resources() {
   const [filter, setFilter] = useState("");
   const [sort, setSort] = useState<SortKey>("hot");
-  usePageMeta(pageTitle("Resources"), "Links the community has shared, ranked by what the community upvoted.");
+  usePageMeta(
+    pageTitle("Resources"),
+    "Links the community has shared — what the person sharing said about each one, what people replied, ranked by votes.",
+  );
 
   // The filter box used to match only the rows already on screen, so anything
   // past the newest 100 links was invisible to it — searching the archive
@@ -112,27 +118,43 @@ export default function Resources() {
                 <UpvoteButton resourceId={r.id} upvotes={r.upvotes} upvoted={voted.has(r.id)} />
 
                 <div className="min-w-0 flex-1">
-                  {/* An untitled row falls back to its raw URL, which on a
-                      phone is wider than the screen unless it can break. */}
+                  {/* Most rows have no title: nothing reads the page. The
+                      fallback is the readable part of the URL — host and path —
+                      and it still has to be able to break, or on a phone it is
+                      wider than the screen. */}
                   <a
                     href={r.url}
                     target="_blank"
                     rel="noreferrer"
                     className="break-words font-medium hover:underline"
                   >
-                    {r.title ?? r.url}
+                    {r.title ?? prettyUrl(r.url)}
                   </a>{" "}
                   <span className="whitespace-nowrap text-xs text-zinc-500">({host})</span>
                   <p className="mt-0.5 text-xs text-zinc-500">
                     {r.upvotes === 1 ? "1 upvote" : `${r.upvotes} upvotes`} · {timeAgo(r.createdAt)}
+                    {r.sharedByName ? <> · shared by <span className="text-zinc-400">{r.sharedByName}</span></> : null}
+                    {r.channelSlug ? (
+                      <>
+                        {" in "}
+                        <Link to={`/channels/${r.channelSlug}`} className="hover:text-emerald-400">
+                          #{r.channelName ?? r.channelSlug}
+                        </Link>
+                      </>
+                    ) : null}
                   </p>
-                  {r.crawlStatus === "pending" ? (
-                    <p className="mt-1 text-sm text-amber-300/80">Reading…</p>
-                  ) : r.crawlStatus === "failed" ? (
-                    <p className="mt-1 text-sm text-zinc-500">Couldn't read this page.</p>
+                  {/* What the sharer said, in their words, quoted — not a page
+                      description, because nothing fetches the page. Older rows
+                      shared without a word fall back to whatever description
+                      the crawl left behind before it was removed. */}
+                  {r.note ? (
+                    <p className="mt-1.5 line-clamp-4 whitespace-pre-wrap break-words border-l-2 border-zinc-700 pl-2 text-sm text-zinc-200">
+                      {linkify(r.note, r.id)}
+                    </p>
                   ) : r.summary ? (
-                    <p className="mt-1 line-clamp-2 break-words text-sm text-zinc-300">{r.summary}</p>
+                    <p className="mt-1 line-clamp-2 break-words text-sm text-zinc-400">{r.summary}</p>
                   ) : null}
+                  {r.hasDiscussion ? <LinkDiscussion resourceId={r.id} /> : null}
                   {r.tags.length ? (
                     <div className="mt-1.5 flex flex-wrap gap-1">
                       {r.tags.map((t) => (

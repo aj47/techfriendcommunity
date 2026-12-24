@@ -11,50 +11,14 @@ import { syncChannels, type ChannelSyncInput } from "./channels";
 import { syncMirror } from "./points";
 import { syncSummaries } from "./summaries";
 import { enqueueLinks } from "./links";
+import { applyArrowVote } from "./linkVotes";
+import { mentionsIn } from "./lib/mentions";
 
 const MAX_LEN = 2000;
 
-// Both query and mutation contexts reach these helpers; all they need is a db
-// they can read through.
+// Both query and mutation contexts reach the view helpers; all they need is a
+// db they can read through.
 type QueryLike = { db: any };
-
-// Discord writes a mention as the raw snowflake — "<@123…>", "<#123…>" — and
-// that is what the mirror stores. Names are resolved here rather than on the
-// client because only the server can index into users and channels, and rather
-// than at ingest because a display name changes after a message is written.
-//
-// Anyone who has posted in a mirrored channel has a row (ingest creates shadow
-// users), so most mentions resolve; the rest are drawn as a neutral chip. The
-// id comes back as a map key, but the caller already has it — it is sitting in
-// the message text it just received — so this exposes nothing new.
-const MENTION_RE = /<@!?(\d+)>|<#(\d+)>/g;
-
-async function mentionsIn(ctx: QueryLike, content: string): Promise<Record<string, string>> {
-  const users = new Set<string>();
-  const channels = new Set<string>();
-  for (const m of content.matchAll(MENTION_RE)) {
-    if (m[1]) users.add(m[1]);
-    else if (m[2]) channels.add(m[2]);
-  }
-  const out: Record<string, string> = {};
-  for (const id of users) {
-    const u = await ctx.db
-      .query("users")
-      .withIndex("by_discordUserId", (q: any) => q.eq("discordUserId", id))
-      .unique();
-    const name = u?.displayName ?? u?.handle ?? u?.name;
-    if (name) out[id] = name;
-  }
-  // Snowflakes are unique across kinds, so users and channels share one map.
-  for (const id of channels) {
-    const c = await ctx.db
-      .query("channels")
-      .withIndex("by_discordChannelId", (q: any) => q.eq("discordChannelId", id))
-      .unique();
-    if (c) out[id] = c.name;
-  }
-  return out;
-}
 
 async function view(ctx: QueryLike, m: Doc<"messages">) {
   let replyTo: { id: Id<"messages">; author: string; snippet: string } | null = null;
@@ -216,7 +180,12 @@ export const post = mutation({
     });
     await bumpChannel(ctx, channel._id, now);
     await ctx.scheduler.runAfter(0, internal.discordOut.post, { messageId, attempt: 0 });
-    if (urls.length) await enqueueLinks(ctx, { urls, messageId, channelId: channel._id, userId: user._id, at: now });
+    if (urls.length) {
+      await enqueueLinks(ctx, {
+        urls, messageId, channelId: channel._id, userId: user._id, at: now,
+        content: text, sharedByName: user.displayName ?? user.handle,
+      });
+    }
     return { messageId };
   },
 });
@@ -320,7 +289,10 @@ export const ingest = internalMutation({
             });
             await bumpChannel(ctx, channel._id, at);
             if (!ev.isBot && !ev.webhookId && urls.length && !ev.skipLinks) {
-              await enqueueLinks(ctx, { urls, messageId, channelId: channel._id, userId, at });
+              await enqueueLinks(ctx, {
+                urls, messageId, channelId: channel._id, userId, at,
+                content, sharedByName: ev.authorName ?? "member",
+              });
             }
             bump("message.create");
             break;
@@ -340,9 +312,18 @@ export const ingest = internalMutation({
             break;
           }
           case "reaction.add": {
-            // Reactions are scored by the Discord bot, not here. Kept as a
-            // no-op so the bridge's event stream stays stable.
-            bump("reaction.add");
+            const arrow = ev.emoji === "🔼" ? "up" : ev.emoji === "🔽" ? "down" : null;
+            if (!arrow || ev.isBot) {
+              bump("reaction.add");
+              break;
+            }
+            const vote = await applyArrowVote(ctx, {
+              discordMessageId: String(ev.messageId),
+              discordUserId: String(ev.userId),
+              arrow,
+              name: ev.userName ? String(ev.userName) : undefined,
+            });
+            bump(vote.applied ? "reaction.vote" : "reaction.add");
             break;
           }
           case "summary.sync": {

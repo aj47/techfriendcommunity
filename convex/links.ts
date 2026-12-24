@@ -1,17 +1,17 @@
 import { v, ConvexError } from "convex/values";
-import { internalAction, internalMutation, internalQuery, mutation, query, type MutationCtx } from "./_generated/server";
+import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { isCrawlableResource, normalizeUrl } from "./lib/urls";
-import { fetchPageMeta } from "./lib/pageMeta";
 import { optionalUser, requireUser } from "./lib/requireUser";
 import { rateLimiter } from "./lib/rateLimits";
+import { mentionsIn } from "./lib/mentions";
 
 // One field for the search index to cover. Searching only `summary` missed
 // every link whose topic lives in its title, its tags, or its domain — which is
 // most of the ways people actually look for a link they half-remember.
 function searchTextFor(r: {
-  url: string; title?: string; summary?: string; siteName?: string; tags?: string[];
+  url: string; title?: string; summary?: string; siteName?: string; tags?: string[]; note?: string;
 }): string {
   let host = "";
   try {
@@ -20,7 +20,10 @@ function searchTextFor(r: {
     // Stored URLs are normalized on write, so this should not happen; building
     // search text is never worth throwing over if one ever isn't.
   }
-  return [r.title, r.summary, r.siteName, host, (r.tags ?? []).join(" "), r.url]
+  // The note is in here because people look for a link by what was said about
+  // it ("that thing someone posted about rate limiting"), which is often
+  // nowhere in the page's own title.
+  return [r.title, r.summary, r.note, r.siteName, host, (r.tags ?? []).join(" "), r.url]
     .filter(Boolean)
     .join(" ")
     .toLowerCase()
@@ -39,39 +42,72 @@ export function hotRankOf(upvotes: number, createdAt: number): number {
   return Math.log10(Math.max(upvotes, 1)) + (createdAt - HOT_EPOCH_MS) / HOT_WINDOW_MS;
 }
 
-function view(r: {
-  _id: Id<"link_resources">; url: string; title?: string; summary?: string; siteName?: string;
-  tags: string[]; crawlStatus: "pending" | "done" | "failed"; createdAt: number;
-  channelId?: Id<"channels">; upvotes?: number;
-}) {
+function view(r: Doc<"link_resources">) {
   return {
     id: r._id, url: r.url, title: r.title ?? null, summary: r.summary ?? null,
     siteName: r.siteName ?? null, tags: r.tags,
-    crawlStatus: r.crawlStatus, createdAt: r.createdAt,
+    createdAt: r.createdAt,
+    // What the sharer said, and who they are. Denormalized on the row, so a
+    // page of 100 links still costs one index read.
+    note: r.note ?? null,
+    sharedByName: r.sharedByName ?? null,
+    channelName: r.channelName ?? null,
+    channelSlug: r.channelSlug ?? null,
+    // Whether this link was shared in a message we have, i.e. whether asking
+    // for its discussion can return anything. Lets the list render the
+    // "Comments" affordance without reading the messages table per row.
+    hasDiscussion: r.messageId !== undefined,
     // A row the vote backfill hasn't reached reads as zero rather than as a
     // hole the UI has to special-case.
     upvotes: r.upvotes ?? 0,
   };
 }
 
+// What someone said when they shared a link: their message with the link
+// itself taken out. A markdown link keeps its label — "[the best write-up](…)"
+// is commentary, and dropping the whole token would throw it away — and
+// Discord's <…> preview-suppressing brackets go with the URL inside them.
+export function noteFrom(content: string): string | undefined {
+  const text = content
+    .replace(/\[([^\]\n]{1,300})\]\(\s*<?https?:\/\/[^\s<>)]+>?\s*\)/g, "$1")
+    .replace(/<?https?:\/\/[^\s<>]+>?/g, " ")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n")
+    .trim();
+  // A message that was nothing but the URL has no note, not an empty one.
+  return text ? text.slice(0, 1000) : undefined;
+}
+
 // Record URLs shared in a message as pending resources and schedule enrichment.
 export async function enqueueLinks(
   ctx: MutationCtx,
-  args: { urls: string[]; messageId: Id<"messages">; channelId: Id<"channels">; userId?: Id<"users">; at: number },
+  args: {
+    urls: string[]; messageId: Id<"messages">; channelId: Id<"channels">; userId?: Id<"users">; at: number;
+    // The message the links came in. Its text, minus the URLs, is what the
+    // Resources page shows under the link.
+    content?: string; sharedByName?: string;
+  },
 ) {
   let added = 0;
+  const note = args.content ? noteFrom(args.content) : undefined;
+  // One read per message that carries a link, in a mutation — not a join the
+  // Resources query would have to redo on every channel bump.
+  const channel = await ctx.db.get(args.channelId);
   for (const raw of args.urls) {
     if (!isCrawlableResource(raw)) continue;
     const url = normalizeUrl(raw);
     if (!url) continue;
     const existing = await ctx.db.query("link_resources").withIndex("by_url", (q) => q.eq("url", url)).unique();
     if (existing) continue;
-    const resourceId = await ctx.db.insert("link_resources", {
+    await ctx.db.insert("link_resources", {
       url, tags: [], sharedByUserId: args.userId, messageId: args.messageId, channelId: args.channelId,
-      crawlStatus: "pending", createdAt: args.at, searchText: searchTextFor({ url }),
+      note, sharedByName: args.sharedByName, channelName: channel?.name, channelSlug: channel?.slug,
+      // Nothing fetches the page, so a new row is never "pending".
+      crawlStatus: "done", createdAt: args.at, searchText: searchTextFor({ url, note }),
       upvotes: 0, hotRank: hotRankOf(0, args.at),
     });
-    await ctx.scheduler.runAfter(0, internal.links.enrich, { resourceId });
     added++;
   }
   return added;
@@ -160,11 +196,13 @@ export const search = query({
   },
 });
 
-// Signed-in users can add a page by hand. Rate-limited because each call makes
-// this deployment fetch a URL someone else chose.
+// Signed-in users can add a page by hand, with a note saying why it is worth
+// reading — that note is the only description the link will have, because
+// nothing here fetches the page. Rate-limited because it writes to a list
+// everyone reads.
 export const requestSummary = mutation({
-  args: { url: v.string() },
-  handler: async (ctx, { url: raw }) => {
+  args: { url: v.string(), note: v.optional(v.string()) },
+  handler: async (ctx, { url: raw, note: rawNote }) => {
     const user = await requireUser(ctx);
     const url = normalizeUrl(raw);
     if (!url) throw new ConvexError({ code: "invalid", message: "That doesn't look like an http(s) URL." });
@@ -176,52 +214,90 @@ export const requestSummary = mutation({
         message: "That's an image, a clip or a GIF — resources are pages worth reading.",
       });
     }
+    const note = rawNote?.trim() ? rawNote.trim().slice(0, 1000) : undefined;
     const existing = await ctx.db.query("link_resources").withIndex("by_url", (q) => q.eq("url", url)).unique();
     if (existing) {
-      if (existing.crawlStatus === "failed") {
+      // Someone already shared it. A note from a second person is worth
+      // keeping only where there isn't one yet — overwriting the sharer's own
+      // words would let anyone rewrite anyone's blurb.
+      if (note && !existing.note) {
         await rateLimiter.limit(ctx, "summarizeLink", { key: user._id, throws: true });
-        await ctx.db.patch(existing._id, { crawlStatus: "pending", failReason: undefined });
-        await ctx.scheduler.runAfter(0, internal.links.enrich, { resourceId: existing._id });
+        await ctx.db.patch(existing._id, {
+          note,
+          sharedByName: existing.sharedByName ?? user.displayName ?? user.handle ?? user.name,
+          searchText: searchTextFor({ ...existing, note }),
+        });
+        return { resourceId: existing._id, status: "noted" as const };
       }
-      return { resourceId: existing._id, status: existing.crawlStatus === "failed" ? "pending" : existing.crawlStatus };
+      return { resourceId: existing._id, status: "exists" as const };
     }
     await rateLimiter.limit(ctx, "summarizeLink", { key: user._id, throws: true });
     const now = Date.now();
     const resourceId = await ctx.db.insert("link_resources", {
-      url, tags: [], sharedByUserId: user._id, crawlStatus: "pending", createdAt: now,
-      searchText: searchTextFor({ url }),
+      url, tags: [], sharedByUserId: user._id, crawlStatus: "done", createdAt: now,
+      note, sharedByName: user.displayName ?? user.handle ?? user.name,
+      searchText: searchTextFor({ url, note }),
       upvotes: 0, hotRank: hotRankOf(0, now),
     });
-    await ctx.scheduler.runAfter(0, internal.links.enrich, { resourceId });
-    return { resourceId, status: "pending" as const };
+    return { resourceId, status: "added" as const };
   },
 });
 
-export const get = internalQuery({
+// A link's discussion: what was said when it was shared, the replies to that
+// message, and anything in the thread hanging off it. Loaded per link, only
+// when someone opens it — folding it into links.list would mean reading the
+// messages table on every row of the page, and the list would then re-run on
+// every message posted anywhere in the community.
+export const discussion = query({
   args: { resourceId: v.id("link_resources") },
-  handler: (ctx, { resourceId }) => ctx.db.get(resourceId),
-});
-
-export const finish = internalMutation({
-  args: {
-    resourceId: v.id("link_resources"),
-    title: v.optional(v.string()),
-    summary: v.optional(v.string()),
-    siteName: v.optional(v.string()),
-  },
-  handler: async (ctx, { resourceId, title, summary, siteName }) => {
+  handler: async (ctx, { resourceId }) => {
     const r = await ctx.db.get(resourceId);
-    if (!r) return;
-    // Tags came from the crawl's LLM pass and nothing writes them now. The
-    // rows that have them keep them, including in their search text.
-    const next = {
-      title: title?.slice(0, 200), summary: summary?.slice(0, 1500), siteName: siteName?.slice(0, 100),
-      tags: r.tags,
+    if (!r?.messageId) return null;
+    const root = await ctx.db.get(r.messageId);
+    if (!root || root.hiddenAt) return null;
+
+    const rows: Doc<"messages">[] = await ctx.db
+      .query("messages")
+      .withIndex("by_replyTo", (q) => q.eq("replyToMessageId", root._id))
+      .take(100);
+    // A Discord thread started from the message is the same conversation; its
+    // messages live in their own channel, which the origin message points at.
+    if (root.threadChannelId) {
+      const inThread = await ctx.db
+        .query("messages")
+        .withIndex("by_channel_time", (q) => q.eq("channelId", root.threadChannelId!))
+        .order("asc")
+        .take(100);
+      rows.push(...inThread);
+    }
+
+    const seen = new Set<string>([root._id]);
+    const comments = [];
+    for (const m of rows.sort((a, b) => a.createdAt - b.createdAt)) {
+      // A reply posted inside the thread arrives down both paths.
+      if (m.hiddenAt || seen.has(m._id)) continue;
+      seen.add(m._id);
+      comments.push({
+        id: m._id,
+        author: m.authorDisplay,
+        content: m.content,
+        createdAt: m.createdAt,
+        mentions: await mentionsIn(ctx, m.content),
+      });
+      if (comments.length >= 50) break;
+    }
+
+    const threadChannel = root.threadChannelId ? await ctx.db.get(root.threadChannelId) : null;
+    return {
+      note: r.note ?? null,
+      sharedByName: r.sharedByName ?? root.authorDisplay.name,
+      sharedAt: root.createdAt,
+      mentions: await mentionsIn(ctx, root.content),
+      channelSlug: r.channelSlug ?? null,
+      channelName: r.channelName ?? null,
+      threadSlug: threadChannel?.slug ?? null,
+      comments,
     };
-    await ctx.db.patch(resourceId, {
-      ...next, crawlStatus: "done", failReason: undefined,
-      searchText: searchTextFor({ url: r.url, ...next }),
-    });
   },
 });
 
@@ -319,37 +395,42 @@ export const pruneNonResources = internalMutation({
   },
 });
 
-export const fail = internalMutation({
-  args: { resourceId: v.id("link_resources"), reason: v.string() },
-  handler: async (ctx, { resourceId, reason }) => {
-    await ctx.db.patch(resourceId, { crawlStatus: "failed", failReason: reason.slice(0, 200) });
-  },
-});
-
-// Read the page's own <head> for a title and description. One request, no
-// credits — see lib/pageMeta for why this replaced the crawl.
-export const enrich = internalAction({
-  args: { resourceId: v.id("link_resources") },
-  handler: async (ctx, { resourceId }) => {
-    const r = await ctx.runQuery(internal.links.get, { resourceId });
-    if (!r || r.crawlStatus !== "pending") return;
-    const meta = await fetchPageMeta(r.url);
-    if (!meta) {
-      await ctx.runMutation(internal.links.fail, { resourceId, reason: "couldn't read that page" });
-      return;
+// Backfills `note`, `sharedByName` and the channel onto rows written before a
+// link carried what was said about it. Reads each row's origin message, which
+// is where that text has been sitting all along — so the Resources page shows
+// the archive the same way it shows a link shared a minute ago, with no fetch.
+// Cursored for the same reason as the other backfills here: the rows it fixes
+// stay where they are, so a repeated .take() would re-read the first page
+// forever.
+export const backfillNotes = internalMutation({
+  args: { cursor: v.optional(v.string()), updated: v.optional(v.number()) },
+  handler: async (
+    ctx,
+    { cursor, updated = 0 },
+  ): Promise<{ updated: number; done: boolean }> => {
+    const page = await ctx.db.query("link_resources").paginate({ cursor: cursor ?? null, numItems: 100 });
+    let n = updated;
+    for (const r of page.page) {
+      if (r.note !== undefined && r.sharedByName !== undefined && r.channelSlug !== undefined) continue;
+      if (!r.messageId) continue;
+      const m = await ctx.db.get(r.messageId);
+      if (!m) continue;
+      const channel = r.channelId ? await ctx.db.get(r.channelId) : null;
+      const note = r.note ?? noteFrom(m.content);
+      const next = {
+        note,
+        sharedByName: r.sharedByName ?? m.authorDisplay.name,
+        channelName: r.channelName ?? channel?.name,
+        channelSlug: r.channelSlug ?? channel?.slug,
+      };
+      await ctx.db.patch(r._id, { ...next, searchText: searchTextFor({ ...r, note }) });
+      n++;
     }
-    // A page with neither a title nor a description told us nothing, and a row
-    // showing its bare URL forever is worse than one marked as unread — the
-    // retry path (requestSummary on a failed row) can pick it up later.
-    if (!meta.title && !meta.description) {
-      await ctx.runMutation(internal.links.fail, { resourceId, reason: "no title or description" });
-      return;
+    if (page.isDone) {
+      console.log("links: note backfill complete", { updated: n });
+      return { updated: n, done: true };
     }
-    await ctx.runMutation(internal.links.finish, {
-      resourceId,
-      title: meta.title,
-      summary: meta.description,
-      siteName: meta.siteName,
-    });
+    await ctx.scheduler.runAfter(0, internal.links.backfillNotes, { cursor: page.continueCursor, updated: n });
+    return { updated: n, done: false };
   },
 });

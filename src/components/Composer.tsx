@@ -5,9 +5,11 @@ import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { draftStore, useDraft } from "../lib/draftStore";
+import { useSignInHref } from "../lib/signInRedirect";
 
 export default function Composer({ slug }: { slug: string }) {
   const { isAuthenticated } = useConvexAuth();
+  const signInTo = useSignInHref();
   const me = useQuery(api.users.me);
   const post = useMutation(api.messages.post);
   const draft = useDraft(slug);
@@ -19,7 +21,7 @@ export default function Composer({ slug }: { slug: string }) {
   if (!isAuthenticated) {
     return (
       <div className="rounded-lg border border-zinc-800 p-3 text-sm text-zinc-400">
-        <Link to="/signin" className="text-emerald-400 hover:underline">Sign in</Link> to post in #{slug}. Your message will appear in Discord under your name.
+        <Link to={signInTo} className="text-emerald-400 hover:underline">Sign in</Link> to post in #{slug}. Your message will appear in Discord under your name.
       </div>
     );
   }
